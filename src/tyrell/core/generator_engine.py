@@ -139,6 +139,29 @@ def _salida_de_referencia(reference_binary: Path, content: str, timeout: float):
         return None, f"la referencia falló para este caso ({type(exc).__name__}); no se escribió el .out"
 
 
+def escribir_casos_extra(spec: DatasetSpec, contenidos: List[str], desde: int, tipo: str,
+                        output_dir: Optional[Path] = None,
+                        reference_binary: Optional[Path] = None) -> List[GeneratedTestCase]:
+    """Casos agregados después de la suite de `spec` (numerados desde `desde`), con su .out si hay referencia."""
+    casos: List[GeneratedTestCase] = []
+    for i, content in enumerate(contenidos, desde):
+        in_name = f"{i:02d}_{spec.name}_{tipo}.in"
+        out_name: Optional[str] = f"{i:02d}_{spec.name}_{tipo}.out" if reference_binary else None
+        output_str, advertencia = (_salida_de_referencia(reference_binary, content, 2) if reference_binary
+                                   else (None, None))
+        if output_str is None:
+            out_name = None
+        casos.append(GeneratedTestCase(index=i, input_content=content, output_content=output_str,
+                                       in_filename=in_name, out_filename=out_name, advertencia=advertencia,
+                                       tipo=tipo))  # type: ignore[arg-type]
+        if output_dir:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / in_name).write_text(content, encoding="utf-8")
+            if output_str is not None and out_name:
+                (output_dir / out_name).write_text(output_str, encoding="utf-8")
+    return casos
+
+
 def generate_dataset(
     spec: DatasetSpec,
     output_dir: Optional[Path] = None,

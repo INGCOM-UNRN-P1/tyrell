@@ -13,6 +13,7 @@
 - Generación pseudoaleatoria determinista controlada por semillas para garantizar reproducibilidad en prácticas y exámenes.
 - Ejecución y contraste automático contra binarios canónicos de referencia para sintetizar los archivos de salida esperada (`.out`).
 - Inyección parametrizada de valores límite numéricos y secuencias estructuradas.
+- Casos guiados por cobertura de ramas (`tyrell cubrir`): suma a la suite los casos que ejercitan las ramas que `dietrich lines` reporta sin cubrir.
 
 ### Qué no cubre (Límites y Delegación)
 - Generación de cuestionarios Moodle XML anti-copia (delegado a `idkfa`).
@@ -28,6 +29,7 @@
 
 ### Dependencias Externas y Binarios
 - `gcc` (para compilar soluciones de referencia canónicas si se requiere generar salidas esperadas).
+- `tyrell cubrir`: `dietrich` (con `lines --por-entrada`), `gcc` y `gcov`.
 
 ### Integración en el Ecosistema
 - CLI `tyrell`. Plugin registrado en `ripley.plugins` (`dataset_generator`).
@@ -45,7 +47,26 @@ tyrell generate -n 10 -o tests/ --reference ./solucion_canon
 
 # Generar a partir de especificación YAML
 tyrell generate spec.yaml -o tests/
+
+# La misma suite más los casos que cubren las ramas que le faltan a la solución modelo
+tyrell cubrir spec.yaml solucion.c -o tests/ --reference ./solucion_canon
 ```
+
+### Casos guiados por cobertura (`tyrell cubrir`)
+
+`tyrell cubrir spec.yaml fuentes.c…` genera la suite de la especificación y le suma casos
+`NN_<nombre>_cobertura.in` (con su `.out` si hay `--reference`) para las ramas que no cubre:
+
+1. mide la suite con `dietrich lines --por-entrada` (qué ramas y condiciones ejecuta cada caso);
+2. de las decisiones pendientes saca las constantes con que se comparan (`n > 100` → 99, 100 y
+   101) y los caracteres (`c == 'q'`), y arma candidatos poniéndolas en las reglas en que caben
+   (respetando `min_val`/`max_val`; en un arreglo, como elemento o como cantidad);
+3. mide los candidatos y se queda, de a uno, con los que más ramas y condiciones nuevas suman;
+   repite con lo que siga pendiente (`--rondas`, 2 por omisión).
+
+Informa la cobertura antes y después, los candidatos que hicieron caer o colgar al programa (no
+se agregan) y lo que sigue sin cubrir: si una rama necesita un valor que ninguna regla genera
+(por ejemplo, una entrada inválida), hace falta una regla nueva en el YAML o `--corruptos`.
 
 ### Especificación YAML (`spec.yaml`)
 
@@ -108,6 +129,7 @@ Reglas de validación (se rechaza con código de salida 2 y un mensaje concreto)
 | Comando | Descripción |
 |:--|:--|
 | `tyrell generate` | Genera casos de prueba .in (y .out con binario de referencia) deterministas. |
+| `tyrell cubrir` | Genera la suite y le suma casos que ejercitan las ramas que dietrich reporta sin cubrir. |
 | `tyrell version` | Muestra la versión de TYRELL. |
 | `tyrell doctor` | Verifica el estado del entorno de TYRELL (Python, GCC opcional). |
 
@@ -115,7 +137,7 @@ Ayuda de cada comando: `tyrell <comando> -h`.
 
 ### Salida JSON
 
-Con `--json`, estos comandos emiten el resultado como JSON por la salida estándar, para usarlo desde scripts, ripley o dredd: `tyrell generate`, `tyrell doctor`. El de `doctor --json` lleva `schema_version` y `ok`.
+Con `--json`, estos comandos emiten el resultado como JSON por la salida estándar, para usarlo desde scripts, ripley o dredd: `tyrell generate`, `tyrell cubrir`, `tyrell doctor`. El de `doctor --json` lleva `schema_version` y `ok`.
 
 ### Códigos de salida
 

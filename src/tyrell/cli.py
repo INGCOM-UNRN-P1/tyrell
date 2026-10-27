@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 import typer
 from yutani.cli import crear_app
 import yaml
@@ -11,7 +11,7 @@ from rich.table import Table
 from rich.panel import Panel
 from tyrell import __version__
 from tyrell.core.models import DatasetSpec, DatasetRule
-from tyrell.core.generator_engine import generate_dataset
+from tyrell.core.generator_engine import escribir_casos_extra, generate_dataset
 
 # Contrato de línea de comandos del ecosistema (-h/--help, --version/-v, errores de datos como
 # mensajes) y textos de Typer en español, desde yutani (N-ECO-14).
@@ -24,6 +24,22 @@ app = crear_app(
 )
 console = Console()
 err_console = Console(stderr=True)
+
+
+def _cargar_spec(spec_file: Path) -> DatasetSpec:
+    if not spec_file.is_file():
+        # Antes caía al dataset por defecto con exit 0, y el usuario creía
+        # haber generado desde su YAML.
+        err_console.print(f"[bold red]No existe el archivo de especificación:[/bold red] {spec_file}")
+        raise typer.Exit(code=2)
+    try:
+        raw_yaml = yaml.safe_load(spec_file.read_text(encoding="utf-8"))
+        if not isinstance(raw_yaml, dict):
+            raise ValueError("el YAML debe ser un mapa con las claves de la especificación")
+        return DatasetSpec(**raw_yaml)
+    except (yaml.YAMLError, ValueError, TypeError) as exc:
+        err_console.print(f"[bold red]Especificación inválida en {spec_file}:[/bold red]\n{exc}")
+        raise typer.Exit(code=2) from exc
 
 
 @app.command()
@@ -47,20 +63,7 @@ def generate(
     y `--max` se ignoran (se avisa cuáles). Sin YAML se usan esas opciones.
     """
     if spec_file is not None:
-        if not spec_file.is_file():
-            # Antes caía al dataset por defecto con exit 0, y el usuario creía
-            # haber generado desde su YAML.
-            err_console.print(f"[bold red]No existe el archivo de especificación:[/bold red] {spec_file}")
-            raise typer.Exit(code=2)
-
-        try:
-            raw_yaml = yaml.safe_load(spec_file.read_text(encoding="utf-8"))
-            if not isinstance(raw_yaml, dict):
-                raise ValueError("el YAML debe ser un mapa con las claves de la especificación")
-            spec = DatasetSpec(**raw_yaml)
-        except (yaml.YAMLError, ValueError, TypeError) as exc:
-            err_console.print(f"[bold red]Especificación inválida en {spec_file}:[/bold red]\n{exc}")
-            raise typer.Exit(code=2) from exc
+        spec = _cargar_spec(spec_file)
 
         ignoradas = [
             f"--{nombre}"
@@ -116,6 +119,69 @@ def generate(
 
     console.print(table)
     console.print(f"\n[bold green]✓ {len(testcases)} testcases guardados exitosamente en:[/bold green] {output_dir}")
+
+
+@app.command("cubrir")
+def cubrir_cmd(
+    spec_file: Path = typer.Argument(..., help="Archivo YAML de especificación de dataset (el de tyrell generate)"),
+    fuentes: List[Path] = typer.Argument(..., help="Fuentes C del programa cuya cobertura se mide (la solución modelo).", exists=True, dir_okay=False),
+    output_dir: Path = typer.Option(Path("tests"), "--output", "-o", help="Directorio de destino de los archivos .in/.out"),
+    reference_binary: Optional[Path] = typer.Option(None, "--reference", "-r", help="Binario de referencia para generar los .out"),
+    candidatos_por_ronda: int = typer.Option(40, "--candidatos", min=1, help="Candidatos que se miden en cada ronda."),
+    rondas: int = typer.Option(2, "--rondas", min=1, help="Rondas de restricciones → candidatos → selección."),
+    cflags: str = typer.Option("", "--cflags", help="Banderas extra para compilar las fuentes al medir."),
+    json_output: bool = typer.Option(False, "--json", help="Emitir salida en formato JSON estructurado"),
+):
+    """Genera la suite y le suma casos que ejercitan las ramas que dietrich reporta sin cubrir.
+
+    De las decisiones pendientes saca las constantes con que se comparan (`n > 100` → 99, 100, 101)
+    y los caracteres; arma candidatos con las reglas del YAML y se queda con los que suman ramas o
+    condiciones. Necesita dietrich instalado (mide con gcc y gcov).
+    """
+    from tyrell.core.cobertura import ErrorCobertura, cubrir
+
+    spec = _cargar_spec(spec_file)
+    base = generate_dataset(spec)
+    try:
+        reporte = cubrir(spec, fuentes, [c.input_content for c in base], cflags=cflags,
+                         candidatos_por_ronda=candidatos_por_ronda, rondas=rondas)
+    except ErrorCobertura as exc:
+        err_console.print(f"[bold red]Error:[/bold red] {exc}")
+        raise typer.Exit(code=2) from exc
+    try:
+        escritos = generate_dataset(spec, output_dir=output_dir, reference_binary=reference_binary)
+    except FileNotFoundError as exc:
+        err_console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=2) from exc
+    escritos += escribir_casos_extra(spec, reporte.casos_nuevos, len(escritos) + 1, "cobertura",
+                                     output_dir, reference_binary)
+
+    if json_output:
+        print(json.dumps({**reporte.model_dump(), "testcases": [tc.model_dump() for tc in escritos]},
+                         indent=2, ensure_ascii=False))
+        return
+
+    def pct(v: Optional[float]) -> str:
+        return "—" if v is None else f"{v:g} %"
+
+    tabla = Table(title="Cobertura de la suite (dietrich)", header_style="bold green")
+    for col in ("", "Líneas", "Ramas", "Condiciones"):
+        tabla.add_column(col)
+    tabla.add_row("Sólo la especificación", pct(reporte.lineas_antes), pct(reporte.ramas_antes), pct(reporte.condiciones_antes))
+    tabla.add_row(f"Con {len(reporte.casos_nuevos)} casos de cobertura", pct(reporte.lineas_despues),
+                  pct(reporte.ramas_despues), pct(reporte.condiciones_despues))
+    console.print(tabla)
+    for tc, aporte in zip(escritos[len(base):], reporte.aportes, strict=True):
+        console.print(f"  [cyan]{tc.in_filename}[/cyan] {tc.input_content.strip()[:40]!r}: "
+                      f"+{aporte} ramas/condiciones")
+    if reporte.descartados_por_falla:
+        console.print(f"[yellow]⚠ {reporte.descartados_por_falla} candidatos hicieron caer o colgar al programa: "
+                      "no se agregaron (revisá la solución con drake).[/yellow]")
+    if reporte.pendientes:
+        console.print("\n[bold]Sigue sin cubrir[/bold] (puede hacer falta una regla nueva en el YAML):")
+        for p in reporte.pendientes:
+            console.print(f"  {p.archivo}:{p.linea} │ {p.codigo}  [dim]({p.detalle})[/dim]")
+    console.print(f"\n[bold green]✓ {len(escritos)} casos guardados en:[/bold green] {output_dir}")
 
 
 @app.command()

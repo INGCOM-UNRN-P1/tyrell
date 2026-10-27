@@ -80,4 +80,5 @@ class GeneratedTestCase(BaseModel):
     in_filename: str
     out_filename: Optional[str] = None
     advertencia: Optional[str] = None
-    tipo: Literal["normal", "borde", "corrupto", "estres"] = "normal"
+    # `cobertura`: agregado por `tyrell cubrir` porque ejercita ramas que la suite no cubría.
+    tipo: Literal["normal", "borde", "corrupto", "estres", "cobertura"] = "normal"
