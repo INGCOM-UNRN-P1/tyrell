@@ -10,7 +10,7 @@ class TyrellPlugin:
     """Plugin de generación sintética de datasets para Ripley."""
 
     name = "dataset_generator"
-    description = "Generación sintética de testcases deterministas (.in/.out) para arnés de pruebas"
+    description = "Generación sintética de casos de prueba deterministas (.in/.out) para arnés de pruebas"
 
     def run(self, context: Dict[str, Any]) -> Dict[str, Any]:
         count = context.get("testcases_count", 5)

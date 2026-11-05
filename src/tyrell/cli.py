@@ -118,7 +118,7 @@ def generate(
         table.add_row(str(tc.index), tc.in_filename, tc.tipo, preview, out_col)
 
     console.print(table)
-    console.print(f"\n[bold green]✓ {len(testcases)} testcases guardados exitosamente en:[/bold green] {output_dir}")
+    console.print(f"\n[bold green]✓ {len(testcases)} casos de prueba guardados exitosamente en:[/bold green] {output_dir}")
 
 
 @app.command("cubrir")
