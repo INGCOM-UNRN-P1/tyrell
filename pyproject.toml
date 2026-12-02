@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tyrell"
-version = "0.2.0"
+version = "2027-A.0"
 description = "Generador sintético y determinista de datasets y casos de prueba (.in/.out) con restricciones"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
